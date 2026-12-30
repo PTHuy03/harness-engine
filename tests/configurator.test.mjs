@@ -79,6 +79,10 @@ test('config list/get/set/add/remove enforces schema and validates paths atomica
   const getModel = runCli(['config', 'get', '--target', repo, 'orchestrator.model']);
   assert.equal(JSON.parse(getModel.stdout).value, 'gemini-4-neon-medium');
 
+  const clearModel = runCli(['config', 'set', '--target', repo, 'orchestrator.model', 'null']);
+  assert.equal(clearModel.status, 0, clearModel.stderr);
+  assert.equal(JSON.parse(clearModel.stdout).value, null);
+
   const addProtected = runCli(['config', 'add', '--target', repo, 'governance.protected_paths', '.github/']);
   assert.equal(addProtected.status, 0, addProtected.stderr);
   assert.ok(JSON.parse(addProtected.stdout).value.includes('.github/'));

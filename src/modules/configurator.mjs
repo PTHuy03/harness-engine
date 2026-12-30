@@ -215,7 +215,10 @@ export function initWorkspace(ctx, options, flags) {
     }
   }
   if (options.get('executable')) profile.orchestrator.executable = options.get('executable').trim();
-  if (options.get('model')) profile.orchestrator.model = options.get('model').trim();
+  if (options.has('model')) {
+    const rawModel = options.get('model').trim();
+    profile.orchestrator.model = !rawModel || rawModel === 'null' ? null : rawModel;
+  }
   if (options.get('exclude')) profile.governance.git_exclude_mode = options.get('exclude').trim();
 
   validateProfileData(ctx, profile);
@@ -246,6 +249,7 @@ export function initWorkspace(ctx, options, flags) {
 function parseConfigValue(raw) {
   if (raw === 'true') return true;
   if (raw === 'false') return false;
+  if (raw === 'null') return null;
   if (/^-?\d+$/.test(raw)) return Number.parseInt(raw, 10);
   if (
     (raw.startsWith('[') && raw.endsWith(']')) ||

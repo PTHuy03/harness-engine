@@ -115,7 +115,7 @@ test('interactive setup wizard configures Codex + Agy + Claude combined rules vi
   // 4) modules: Auth, Billing
   // 5) agents multiSelect: 1,2,3 (codex, agy, claude)
   // 6) primary adapter: 1 (codex) or 2 (agy) -> 2 (agy)
-  // 7) model: '' (default gemini-4-neon-high)
+  // 7) model: '' (Enter -> null, use agy's active default model)
   // 8) session binding: 1 (env_optional)
   // 9) claude rule strategy: 1 (combined @AGENTS.md)
   // 10) .claude/ artifacts multiSelect: '' (default claude-settings, claude-commands)
@@ -152,12 +152,13 @@ test('interactive setup wizard configures Codex + Agy + Claude combined rules vi
   assert.equal(result.profile.project.id, 'billing-api');
   assert.deepEqual(result.profile.project.modules, ['Auth', 'Billing']);
   assert.equal(result.profile.orchestrator.adapter, 'agy');
+  assert.equal(result.profile.orchestrator.model, null);
   assert.equal(result.profile.orchestrator.session_binding.mode, 'env_optional');
   assert.equal(result.profile.governance.rules_file, 'AGENTS.md');
   assert.ok(result.profile.governance.protected_paths.includes('.claude'));
   assert.equal(result.doctor.status, 'PASS');
 
-  assert.ok(fs.existsSync(path.join(repo, 'AGENTS.md')));
+  assert.match(fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8'), /model=agent-default/);
   assert.match(fs.readFileSync(path.join(repo, 'CLAUDE.md'), 'utf8'), /@AGENTS\.md/);
   assert.ok(fs.existsSync(path.join(repo, '.claude', 'settings.local.json')));
   assert.ok(fs.existsSync(path.join(repo, '.claude', 'commands', 'harness-implement.md')));
@@ -270,6 +271,29 @@ test('tty prompter tracks wrapped physical rows, respects default cursor, reject
   assert.equal(val, 42);
   assert.match(spinnerOut, /\[ok\] Probing adapter/);
 
+  // Verify tty textInput passes prompt through readline.question so _refreshLine never erases it
+  let ttyLineBuffer = '';
+  const ttyInput = new PassThrough();
+  const ttyOutput = new PassThrough();
+  ttyInput.isTTY = true;
+  ttyInput.setRawMode = () => {};
+  ttyOutput.isTTY = true;
+  ttyOutput.columns = 80;
+  ttyOutput.cursorTo = x => { if (x === 0) ttyLineBuffer = ''; };
+  ttyOutput.clearScreenDown = () => { ttyLineBuffer = ''; };
+  ttyOutput.on('data', chunk => {
+    const s = chunk.toString();
+    ttyLineBuffer += s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  });
+
+  const ttyPrompter = createPrompter({ input: ttyInput, output: ttyOutput });
+  const textPromise = ttyPrompter.textInput('  Project ID (slug: a-z, 0-9, -)', 'blog');
+  await new Promise(r => setImmediate(r));
+  assert.match(ttyLineBuffer, /Project ID \(slug: a-z, 0-9, -\) \[blog\] \(Enter = keep\): $/);
+  ttyInput.write('my-blog\n');
+  assert.equal(await textPromise, 'my-blog');
+  ttyPrompter.close();
+
   prompter.close();
 });
 
@@ -293,6 +317,9 @@ test('interactive wizard outputs step-by-step progress markers during apply', as
   });
 
   assert.equal(result.initialized, true);
+  assert.match(captured, /Step 2\/6 — Project Settings \(press Enter to keep \[default\]\):/);
+  assert.match(captured, /\(Enter = keep\)/);
+  assert.match(captured, /\(Enter = unrestricted\)/);
   assert.match(captured, /\[1\/4\] Initializing \.harness workspace & profile/);
   assert.match(captured, /\[ok\] \[1\/4\]/);
   assert.match(captured, /\[2\/4\] Installing governance hooks/);

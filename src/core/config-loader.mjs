@@ -33,7 +33,7 @@ export function createDefaultProfile({ id = 'workspace', name = 'Workspace Harne
     orchestrator: {
       adapter: 'agy',
       executable: 'agy',
-      model: 'gemini-4-neon-high',
+      model: null,
       timeout_seconds: 900,
       max_corrective_attempts: 2,
       session_binding: {

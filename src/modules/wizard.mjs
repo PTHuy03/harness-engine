@@ -20,13 +20,6 @@ const AGENT_CHOICES = [
   { value: 'custom-cli', label: 'Custom CLI', description: 'Custom JSON stdin/stdout wrapper CLI' }
 ];
 
-const MODEL_DEFAULTS = {
-  agy: 'gemini-4-neon-high',
-  claude: 'sonnet',
-  codex: 'gpt-5-codex',
-  'custom-cli': 'default'
-};
-
 function sanitizeSlug(value) {
   return String(value || '')
     .trim()
@@ -72,13 +65,16 @@ export async function runInteractiveSetup(
     const baseProfile = structuredClone(loadPresetData(ctx, presetId));
     const folderName = path.basename(ctx.workspaceRoot) || 'workspace';
 
-    const projectId = sanitizeSlug(await prompter.textInput('Step 2/6 — Project ID (slug)', sanitizeSlug(folderName)));
-    const projectName = await prompter.textInput('Project Display Name', folderName);
+    output.write('Step 2/6 — Project Settings (press Enter to keep [default]):\n');
+    const projectId = sanitizeSlug(await prompter.textInput('  Project ID (slug: a-z, 0-9, -)', sanitizeSlug(folderName)));
+    const projectName = await prompter.textInput('  Project Display Name', folderName);
     const modulesRaw = await prompter.textInput(
-      'Allowed module names (comma-separated, leave blank for unrestricted)',
-      baseProfile.project.modules.join(', ')
+      '  Allowed module names (comma-separated)',
+      baseProfile.project.modules.join(', '),
+      { emptyHint: 'unrestricted' }
     );
     const modules = modulesRaw.split(',').map(s => s.trim()).filter(Boolean);
+    output.write('\n');
 
     const selectedAgents = await prompter.multiSelect(
       'Step 3/6 — Select the AI Agents used in this repository:',
@@ -101,10 +97,12 @@ export async function runInteractiveSetup(
     let executable = primaryAdapter === 'custom-cli'
       ? await prompter.textInput('Custom CLI executable command/path', '')
       : primaryAdapter;
-    const model = await prompter.textInput(
-      `Default model for ${primaryAdapter}`,
-      MODEL_DEFAULTS[primaryAdapter] || baseProfile.orchestrator.model
+    const modelRaw = await prompter.textInput(
+      `Model override for ${primaryAdapter} (leave blank for active model)`,
+      '',
+      { emptyHint: `${primaryAdapter} default` }
     );
+    const model = modelRaw.trim() && modelRaw.trim() !== 'null' ? modelRaw.trim() : null;
 
     const usesClaude = selectedAgents.includes('claude');
     const usesCodex = selectedAgents.includes('codex');
@@ -237,7 +235,7 @@ export async function runInteractiveSetup(
       `  Target:          ${ctx.workspaceRoot}\n` +
       `  Preset/Stack:    ${presetId} (${finalProfile.project.stack})\n` +
       `  Agents selected: ${selectedAgents.join(', ')}\n` +
-      `  Orchestrator:    adapter=${finalProfile.orchestrator.adapter}, model=${finalProfile.orchestrator.model}, session=${sessionMode}\n` +
+      `  Orchestrator:    adapter=${finalProfile.orchestrator.adapter}, model=${finalProfile.orchestrator.model || 'agent-default'}, session=${sessionMode}\n` +
       `  Rules file:      ${rulesFile}${claudeRuleStrategy === 'combined' ? ' + CLAUDE.md (@AGENTS.md)' : ''}\n` +
       `  Hooks to write:  ${selectedHooks.length ? selectedHooks.join(', ') : '(none)'}\n\n`
     );
@@ -259,7 +257,7 @@ export async function runInteractiveSetup(
       ['name', projectName],
       ['adapter', primaryAdapter],
       ['executable', executable || primaryAdapter],
-      ['model', model],
+      ['model', model === null ? 'null' : model],
       ['exclude', excludeMode]
     ]);
 

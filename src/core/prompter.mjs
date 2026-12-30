@@ -1,19 +1,33 @@
 import readline from 'node:readline';
 
-function readLineFrom(rl) {
-  return new Promise(resolve => {
+function readLineFrom(rl, promptText = '') {
+  return new Promise((resolve, reject) => {
     let settled = false;
+    const cleanup = () => {
+      rl.removeListener('close', onClose);
+      rl.removeListener('SIGINT', onSigint);
+    };
     const onClose = () => {
       if (!settled) {
         settled = true;
+        cleanup();
         resolve('');
       }
     };
-    rl.once('close', onClose);
-    rl.question('', answer => {
+    const onSigint = () => {
       if (!settled) {
         settled = true;
-        rl.removeListener('close', onClose);
+        cleanup();
+        rl.output?.write?.('\n');
+        reject(new Error('Setup cancelled by user'));
+      }
+    };
+    rl.once('close', onClose);
+    rl.once('SIGINT', onSigint);
+    rl.question(promptText, answer => {
+      if (!settled) {
+        settled = true;
+        cleanup();
         resolve(answer);
       }
     });
@@ -208,11 +222,13 @@ export function createPrompter({ input = process.stdin, output = process.stdout,
   const reader = useTty ? null : createLineReader(input);
 
   const askRaw = async promptText => {
-    output.write(promptText);
-    if (!useTty) return (await reader.nextLine()).trim();
+    if (!useTty) {
+      output.write(promptText);
+      return (await reader.nextLine()).trim();
+    }
     const rl = readline.createInterface({ input, output });
     try {
-      return (await readLineFrom(rl)).trim();
+      return (await readLineFrom(rl, promptText)).trim();
     } finally {
       rl.close();
     }
@@ -220,8 +236,10 @@ export function createPrompter({ input = process.stdin, output = process.stdout,
 
   return {
     isTty: useTty,
-    async textInput(question, defaultValue = '') {
-      const suffix = defaultValue ? ` [${defaultValue}]` : '';
+    async textInput(question, defaultValue = '', { emptyHint = '' } = {}) {
+      let suffix = '';
+      if (defaultValue) suffix = ` [${defaultValue}] (Enter = keep)`;
+      else if (emptyHint) suffix = ` (Enter = ${emptyHint})`;
       const answer = await askRaw(`${question}${suffix}: `);
       return answer === '' ? defaultValue : answer;
     },
