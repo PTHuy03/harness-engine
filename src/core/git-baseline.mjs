@@ -1,9 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { sha256, safeRemoveDir } from './fs-safe.mjs';
 import { relativeRepoPath } from './secret-guard.mjs';
+
+function formatGitFailure(args, status, signal, error, stderr) {
+  const errorDetail = error ? `${error.code || 'unknown'}: ${error.message}` : 'none';
+  return `Git failed: ${args.join(' ')}: status=${status ?? 'null'}; signal=${signal ?? 'null'}; error=${errorDetail}; stderr=${stderr}`;
+}
 
 /**
  * Executes a Git command using OS-temp file-backed stdio to avoid Windows pipe errors
@@ -30,12 +35,7 @@ export function runGit(workspaceRoot, _tempRoot, args) {
     const stdout = fs.readFileSync(stdoutPath, 'utf8');
     const stderr = fs.readFileSync(stderrPath, 'utf8').trim();
     if (result.error || result.status !== 0) {
-      const errorDetail = result.error
-        ? `${result.error.code || 'unknown'}: ${result.error.message}`
-        : 'none';
-      throw new Error(
-        `Git failed: ${args.join(' ')}: status=${result.status ?? 'null'}; signal=${result.signal ?? 'null'}; error=${errorDetail}; stderr=${stderr}`
-      );
+      throw new Error(formatGitFailure(args, result.status, result.signal, result.error, stderr));
     }
     return stdout;
   } finally {
@@ -43,6 +43,64 @@ export function runGit(workspaceRoot, _tempRoot, args) {
     if (stderrFd !== undefined) fs.closeSync(stderrFd);
     safeRemoveDir(workDir);
   }
+}
+
+/**
+ * Asynchronous counterpart of runGit so interactive TTY spinners remain responsive during Git checks.
+ */
+export function runGitAsync(workspaceRoot, _tempRoot, args) {
+  const stdioRoot = path.join(os.tmpdir(), 'harness-engine-git-stdio');
+  fs.mkdirSync(stdioRoot, { recursive: true });
+  const workDir = fs.mkdtempSync(path.join(stdioRoot, 'run-'));
+  const stdoutPath = path.join(workDir, 'stdout.txt');
+  const stderrPath = path.join(workDir, 'stderr.txt');
+  let stdoutFd;
+  let stderrFd;
+  const closeAndClean = () => {
+    if (stdoutFd !== undefined) { try { fs.closeSync(stdoutFd); } catch {} stdoutFd = undefined; }
+    if (stderrFd !== undefined) { try { fs.closeSync(stderrFd); } catch {} stderrFd = undefined; }
+    safeRemoveDir(workDir);
+  };
+
+  return new Promise((resolve, reject) => {
+    try {
+      stdoutFd = fs.openSync(stdoutPath, 'w');
+      stderrFd = fs.openSync(stderrPath, 'w');
+      const child = spawn('git', ['-C', workspaceRoot, ...args], {
+        cwd: workspaceRoot,
+        stdio: ['ignore', stdoutFd, stderrFd],
+        windowsHide: true
+      });
+      let settled = false;
+      child.on('error', err => {
+        if (settled) return;
+        settled = true;
+        const stderr = fs.existsSync(stderrPath) ? fs.readFileSync(stderrPath, 'utf8').trim() : '';
+        closeAndClean();
+        reject(new Error(formatGitFailure(args, null, null, err, stderr)));
+      });
+      child.on('close', (status, signal) => {
+        if (settled) return;
+        settled = true;
+        try {
+          const stdout = fs.readFileSync(stdoutPath, 'utf8');
+          const stderr = fs.readFileSync(stderrPath, 'utf8').trim();
+          closeAndClean();
+          if (status !== 0) {
+            reject(new Error(formatGitFailure(args, status, signal, null, stderr)));
+            return;
+          }
+          resolve(stdout);
+        } catch (err) {
+          closeAndClean();
+          reject(err);
+        }
+      });
+    } catch (err) {
+      closeAndClean();
+      reject(err);
+    }
+  });
 }
 
 /**

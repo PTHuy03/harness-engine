@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createPrompter } from '../src/core/prompter.mjs';
+import { countTerminalRows, createPrompter, runWithProgress } from '../src/core/prompter.mjs';
 import { createWorkspaceContext } from '../src/core/context.mjs';
 import { runInteractiveSetup } from '../src/modules/wizard.mjs';
 
@@ -211,4 +211,91 @@ test('interactive CLI init --interactive supports Claude-only setup and clean ca
   );
   assert.equal(cancelled.status, 0, cancelled.stderr);
   assert.equal(fs.existsSync(path.join(repoCancel, '.harness')), false);
+});
+
+test('tty prompter tracks wrapped physical rows, respects default cursor, rejects Ctrl+C, and emits progress', async () => {
+  assert.equal(countTerminalRows('short', 40), 1);
+  assert.equal(countTerminalRows('1234567890'.repeat(5), 40), 2);
+  assert.equal(countTerminalRows('\x1b[32mgreen\x1b[0m', 10), 1);
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  input.isTTY = true;
+  input.setRawMode = () => {};
+  output.isTTY = true;
+  output.columns = 40;
+
+  let rawOut = '';
+  output.on('data', chunk => { rawOut += chunk.toString(); });
+
+  const prompter = createPrompter({ input, output });
+  const longTitle = 'Choose primary orchestrator adapter for automated multi-agent dispatch:';
+  const pickPromise = prompter.selectOne(longTitle, [
+    { value: 'codex', label: 'codex' },
+    { value: 'agy', label: 'agy' }
+  ], 'agy');
+
+  // Wait a tick for initial render, move Up (from default agy -> codex), then Enter
+  await new Promise(r => setImmediate(r));
+  input.write('\x1b[A');
+  await new Promise(r => setImmediate(r));
+  input.write('\r');
+
+  const picked = await pickPromise;
+  assert.equal(picked, 'codex');
+
+  // First render had 1 title (2 rows at width 40) + 1 hint (1 row) + 2 choices (2 rows) = 5 physical rows
+  assert.match(rawOut, /\x1b\[5A\r\x1b\[J/);
+  assert.match(rawOut, /-> Selected: codex/);
+
+  // Verify Ctrl+C rejects cleanly without throwing uncaught exception
+  const ctrlCPromise = prompter.selectOne('Cancel check:', ['a', 'b'], 'a');
+  await new Promise(r => setImmediate(r));
+  input.write('\x03');
+  await assert.rejects(ctrlCPromise, /Setup cancelled by user/);
+
+  // Verify runWithProgress emits TTY spinner frames and elapsed completion
+  let spinnerOut = '';
+  const spinnerStream = new PassThrough();
+  spinnerStream.on('data', c => { spinnerOut += c.toString(); });
+  const val = await runWithProgress(
+    spinnerStream,
+    'Probing adapter',
+    async () => {
+      await new Promise(r => setTimeout(r, 30));
+      return 42;
+    },
+    { isTty: true, intervalMs: 10 }
+  );
+  assert.equal(val, 42);
+  assert.match(spinnerOut, /\[ok\] Probing adapter/);
+
+  prompter.close();
+});
+
+test('interactive wizard outputs step-by-step progress markers during apply', async t => {
+  const repo = makeGitRepo(t);
+  const ctx = createWorkspaceContext({ targetRoot: repo });
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let captured = '';
+  output.on('data', chunk => { captured += chunk.toString(); });
+
+  input.end([
+    '1', '', '', '', '1', '', '1', '', '', '1', 'y'
+  ].join('\n') + '\n');
+
+  const result = await runInteractiveSetup(ctx, {
+    flags: new Set(['skip-adapter-probe']),
+    input,
+    output,
+    plain: true
+  });
+
+  assert.equal(result.initialized, true);
+  assert.match(captured, /\[1\/4\] Initializing \.harness workspace & profile/);
+  assert.match(captured, /\[ok\] \[1\/4\]/);
+  assert.match(captured, /\[2\/4\] Installing governance hooks/);
+  assert.match(captured, /\[3\/4\] Checking Git, runtime state & memory evidence/);
+  assert.match(captured, /\[4\/4\] Skipping adapter CLI probe/);
 });

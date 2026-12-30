@@ -54,22 +54,84 @@ function createLineReader(input) {
   };
 }
 
+const ANSI_CSI_REGEX = /\x1b\[[0-9;]*[A-Za-z]/g;
+
+export function countTerminalRows(text, columns = 80) {
+  const cols = Number.isInteger(columns) && columns > 0 ? columns : 80;
+  const plain = String(text || '').replace(ANSI_CSI_REGEX, '');
+  let width = 0;
+  for (const ch of plain) {
+    const code = ch.codePointAt(0);
+    if (code === undefined) continue;
+    if ((code >= 0x0300 && code <= 0x036f) || (code >= 0xfe20 && code <= 0xfe2f)) continue;
+    const isWide =
+      (code >= 0x1100 && code <= 0x115f) ||
+      (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f) ||
+      (code >= 0xac00 && code <= 0xd7a3) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xff01 && code <= 0xff60) ||
+      (code >= 0xffe0 && code <= 0xffe6) ||
+      code >= 0x1f300;
+    width += isWide ? 2 : 1;
+  }
+  return Math.max(1, Math.ceil(width / cols));
+}
+
+export async function runWithProgress(output, label, fn, { isTty = false, intervalMs = 120 } = {}) {
+  const startedAt = Date.now();
+  if (!isTty) {
+    output.write(`[..] ${label}\n`);
+    const result = await fn();
+    const elapsedMs = Date.now() - startedAt;
+    output.write(`[ok] ${label} (${elapsedMs}ms)\n`);
+    return result;
+  }
+  const frames = ['|', '/', '-', '\\'];
+  let tick = 0;
+  const renderSpinner = () => {
+    const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
+    const frame = frames[tick % frames.length];
+    tick += 1;
+    output.write(`\r\x1b[2K[${frame}] ${label} (${secs}s)`);
+  };
+  renderSpinner();
+  const timer = setInterval(renderSpinner, intervalMs);
+  if (typeof timer.unref === 'function') timer.unref();
+  try {
+    const result = await fn();
+    clearInterval(timer);
+    const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
+    output.write(`\r\x1b[2K[ok] ${label} (${secs}s)\n`);
+    return result;
+  } catch (error) {
+    clearInterval(timer);
+    const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
+    output.write(`\r\x1b[2K[fail] ${label} (${secs}s)\n`);
+    throw error;
+  }
+}
+
 function ttyCheckboxSelect({ input, output, title, choices, initialSelected, multiple }) {
-  return new Promise(resolve => {
-    let cursor = 0;
+  return new Promise((resolve, reject) => {
+    const defaultCursor =
+      !multiple && initialSelected.length > 0 && initialSelected[0] >= 0 && initialSelected[0] < choices.length
+        ? initialSelected[0]
+        : 0;
+    let cursor = defaultCursor;
     const selected = new Set(initialSelected);
     if (!multiple && selected.size === 0 && choices.length > 0) {
       selected.add(0);
     }
-    let renderedLines = 0;
+    let renderedRows = 0;
 
     const render = () => {
-      if (renderedLines > 0) {
-        output.write(`\x1b[${renderedLines}A\r\x1b[J`);
+      if (renderedRows > 0) {
+        output.write(`\x1b[${renderedRows}A\r\x1b[J`);
       }
-      const lines = [
-        `${title} ${multiple ? '(Up/Down: move, Space: toggle, A: all, Enter: confirm)' : '(Up/Down: move, Enter: select)'}`
-      ];
+      const hint = multiple
+        ? '  (Up/Down: move, Space: toggle, A: all, Enter: confirm)'
+        : '  (Up/Down: move, Enter: select)';
+      const lines = [title, hint];
       choices.forEach((choice, idx) => {
         const pointer = idx === cursor ? '>' : ' ';
         const box = multiple
@@ -78,8 +140,9 @@ function ttyCheckboxSelect({ input, output, title, choices, initialSelected, mul
         const desc = choice.description ? ` - ${choice.description}` : '';
         lines.push(` ${pointer} ${box} ${choice.label}${desc}`);
       });
+      const cols = Number.isInteger(output.columns) && output.columns > 0 ? output.columns : 80;
+      renderedRows = lines.reduce((sum, line) => sum + countTerminalRows(line, cols), 0);
       output.write(`${lines.join('\n')}\n`);
-      renderedLines = lines.length;
     };
 
     const wasRaw = Boolean(input.isRaw);
@@ -95,7 +158,9 @@ function ttyCheckboxSelect({ input, output, title, choices, initialSelected, mul
     const onKeypress = (str, key) => {
       if (key && key.ctrl && key.name === 'c') {
         cleanup();
-        throw new Error('Setup cancelled by user');
+        output.write('\n');
+        reject(new Error('Setup cancelled by user'));
+        return;
       }
       if (key?.name === 'up' || str === 'k') {
         cursor = (cursor - 1 + choices.length) % choices.length;
@@ -122,9 +187,13 @@ function ttyCheckboxSelect({ input, output, title, choices, initialSelected, mul
       if (key?.name === 'return' || key?.name === 'enter') {
         cleanup();
         if (!multiple) {
-          resolve([choices[cursor].value]);
+          const picked = choices[cursor];
+          output.write(`  -> Selected: ${picked.label}\n`);
+          resolve([picked.value]);
         } else {
-          resolve(choices.filter((_, idx) => selected.has(idx)).map(c => c.value));
+          const picked = choices.filter((_, idx) => selected.has(idx));
+          output.write(`  -> Selected: ${picked.length ? picked.map(c => c.label).join(', ') : '(none)'}\n`);
+          resolve(picked.map(c => c.value));
         }
       }
     };
@@ -150,6 +219,7 @@ export function createPrompter({ input = process.stdin, output = process.stdout,
   };
 
   return {
+    isTty: useTty,
     async textInput(question, defaultValue = '') {
       const suffix = defaultValue ? ` [${defaultValue}]` : '';
       const answer = await askRaw(`${question}${suffix}: `);

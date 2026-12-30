@@ -8,7 +8,7 @@ import {
   validateProfileData
 } from '../core/config-loader.mjs';
 import { atomicWriteJson, createJsonExclusive, readJson } from '../core/fs-safe.mjs';
-import { runGit } from '../core/git-baseline.mjs';
+import { runGit, runGitAsync } from '../core/git-baseline.mjs';
 import { resolveEvidenceFile } from '../core/secret-guard.mjs';
 import { getAdapter } from '../adapters/index.mjs';
 import { installHooks, resolveHookFormat } from './hooks.mjs';
@@ -105,6 +105,25 @@ function checkGitWorkspace(ctx) {
   } catch {}
   try {
     const out = runGit(ctx.workspaceRoot, ctx.tempRoot, ['rev-parse', 'HEAD', '--abbrev-ref', 'HEAD']).trim().split(/\r?\n/);
+    return { isGit: true, hasHead: Boolean(out[0]), branch: out[1] || branch, commit: out[0] || null };
+  } catch {
+    return { isGit: true, hasHead: false, branch, commit: null };
+  }
+}
+
+async function checkGitWorkspaceAsync(ctx) {
+  try {
+    const inside = (await runGitAsync(ctx.workspaceRoot, ctx.tempRoot, ['rev-parse', '--is-inside-work-tree'])).trim();
+    if (inside !== 'true') return { isGit: false, hasHead: false, branch: null, commit: null };
+  } catch (error) {
+    return { isGit: false, hasHead: false, branch: null, commit: null, error: error.message };
+  }
+  let branch = '(unborn)';
+  try {
+    branch = (await runGitAsync(ctx.workspaceRoot, ctx.tempRoot, ['symbolic-ref', '--short', 'HEAD'])).trim() || '(detached)';
+  } catch {}
+  try {
+    const out = (await runGitAsync(ctx.workspaceRoot, ctx.tempRoot, ['rev-parse', 'HEAD', '--abbrev-ref', 'HEAD'])).trim().split(/\r?\n/);
     return { isGit: true, hasHead: Boolean(out[0]), branch: out[1] || branch, commit: out[0] || null };
   } catch {
     return { isGit: true, hasHead: false, branch, commit: null };
@@ -471,7 +490,43 @@ function inspectRuntimeState(ctx, profile) {
   return { lockIssue, activeRuns, blockedOrActiveTasks };
 }
 
-export async function doctorWorkspace(ctx, { skipAdapterProbe = false, spawnProcess } = {}) {
+export function summarizeDoctorChecks(workspaceRoot, checks) {
+  const hasFail = checks.some(c => c.status === 'FAIL');
+  const hasWarn = checks.some(c => c.status === 'WARN');
+  return {
+    target: workspaceRoot,
+    healthy: !hasFail,
+    status: hasFail ? 'FAIL' : (hasWarn ? 'WARN' : 'PASS'),
+    checks
+  };
+}
+
+export async function probeWorkspaceAdapter(ctx, profile, { timeoutSeconds = 20, spawnProcess } = {}) {
+  try {
+    const adapter = getAdapter(profile.orchestrator.adapter);
+    const probed = await adapter.probe({
+      executable: profile.orchestrator.executable,
+      model: profile.orchestrator.model,
+      workspaceRoot: ctx.workspaceRoot,
+      tempRoot: ctx.tempRoot,
+      adapterOptions: profile.orchestrator.adapter_options,
+      timeoutSeconds
+    }, spawnProcess);
+    return {
+      name: 'adapter_probe',
+      status: probed.ok ? 'PASS' : 'FAIL',
+      detail: probed.detail
+    };
+  } catch (error) {
+    return {
+      name: 'adapter_probe',
+      status: 'FAIL',
+      detail: error.message
+    };
+  }
+}
+
+export async function doctorWorkspace(ctx, { skipAdapterProbe = false, probeTimeoutSeconds = 20, spawnProcess } = {}) {
   const checks = [];
   const nodeMajor = Number.parseInt(process.versions.node.split('.')[0], 10);
   checks.push({
@@ -480,7 +535,7 @@ export async function doctorWorkspace(ctx, { skipAdapterProbe = false, spawnProc
     detail: `Node v${process.versions.node}`
   });
 
-  const git = checkGitWorkspace(ctx);
+  const git = await checkGitWorkspaceAsync(ctx);
   checks.push({
     name: 'git_workspace',
     status: git.isGit && git.hasHead ? 'PASS' : 'FAIL',
@@ -541,39 +596,11 @@ export async function doctorWorkspace(ctx, { skipAdapterProbe = false, spawnProc
     });
 
     if (!skipAdapterProbe) {
-      try {
-        const adapter = getAdapter(profile.orchestrator.adapter);
-        const probed = await adapter.probe({
-          executable: profile.orchestrator.executable,
-          model: profile.orchestrator.model,
-          workspaceRoot: ctx.workspaceRoot,
-          tempRoot: ctx.tempRoot,
-          adapterOptions: profile.orchestrator.adapter_options
-        }, spawnProcess);
-        checks.push({
-          name: 'adapter_probe',
-          status: probed.ok ? 'PASS' : 'FAIL',
-          detail: probed.detail
-        });
-      } catch (error) {
-        checks.push({
-          name: 'adapter_probe',
-          status: 'FAIL',
-          detail: error.message
-        });
-      }
+      checks.push(await probeWorkspaceAdapter(ctx, profile, { timeoutSeconds: probeTimeoutSeconds, spawnProcess }));
     }
   }
 
-  const hasFail = checks.some(c => c.status === 'FAIL');
-  const hasWarn = checks.some(c => c.status === 'WARN');
-  const overallStatus = hasFail ? 'FAIL' : (hasWarn ? 'WARN' : 'PASS');
-  return {
-    target: ctx.workspaceRoot,
-    healthy: !hasFail,
-    status: overallStatus,
-    checks
-  };
+  return summarizeDoctorChecks(ctx.workspaceRoot, checks);
 }
 
 export function upgradeWorkspace(ctx, flags) {

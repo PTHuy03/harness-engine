@@ -79,10 +79,10 @@ export async function invokeClaude(
   }
 }
 
-export async function probeClaude({ executable = 'claude', workspaceRoot, tempRoot, adapterOptions }, spawnProcess = spawn) {
+export async function probeClaude({ executable = 'claude', workspaceRoot, tempRoot, adapterOptions, timeoutSeconds = 20 }, spawnProcess = spawn) {
   const probeArgs = sanitizeExtraArgs(adapterOptions?.probe_args);
   const args = probeArgs.length ? probeArgs : ['--version'];
-  const probe = await runProbe({ executable, args, cwd: workspaceRoot, tempRoot, label: 'claude' }, spawnProcess);
+  const probe = await runProbe({ executable, args, cwd: workspaceRoot, tempRoot, timeoutSeconds, label: 'claude' }, spawnProcess);
   return {
     ok: probe.ok,
     adapter: 'claude',

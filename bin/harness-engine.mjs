@@ -19,12 +19,12 @@ import { runInteractiveSetup } from '../src/modules/wizard.mjs';
 
 const INIT_OPTIONS = {
   values: ['target', 'root', 'preset', 'id', 'name', 'stack', 'adapter', 'executable', 'model', 'exclude', 'hook-format'],
-  flags: ['no-eval-dataset', 'allow-unborn-git', 'force', 'with-hooks', 'interactive', 'plain-prompt', 'skip-doctor', 'skip-adapter-probe']
+  flags: ['no-eval-dataset', 'allow-unborn-git', 'force', 'with-hooks', 'interactive', 'plain-prompt', 'skip-doctor', 'skip-adapter-probe', 'json']
 };
 
 const SETUP_OPTIONS = {
   values: ['target', 'root'],
-  flags: ['plain-prompt', 'skip-doctor', 'skip-adapter-probe', 'allow-unborn-git', 'no-eval-dataset', 'force']
+  flags: ['plain-prompt', 'skip-doctor', 'skip-adapter-probe', 'allow-unborn-git', 'no-eval-dataset', 'force', 'json']
 };
 
 const CONFIG_OPTIONS = {
@@ -122,6 +122,31 @@ export function printHelp() {
   );
 }
 
+function writeInteractiveSetupOutput(result, flags) {
+  if (flags.has('json') || !process.stdout.isTTY) {
+    process.stdout.write(formatJson(result));
+    return;
+  }
+  if (result?.cancelled) {
+    process.stdout.write(`\nCancelled: ${result.reason}\n`);
+    return;
+  }
+  const hookPaths = result?.hooks?.results?.map(item => item.target_path) || [];
+  process.stdout.write(
+    `\nSetup complete!\n` +
+    `  Profile:  ${result.profile_path}\n` +
+    `  Agents:   ${(result.agents || []).join(', ')}\n` +
+    `  Hooks:    ${hookPaths.length ? hookPaths.join(', ') : '(none)'}\n`
+  );
+  if (result.doctor) {
+    process.stdout.write(`  Doctor:   ${result.doctor.status}\n`);
+    for (const check of result.doctor.checks || []) {
+      process.stdout.write(`    - [${check.status}] ${check.name}: ${check.detail}\n`);
+    }
+  }
+  process.stdout.write('\n');
+}
+
 export async function runCli(argv = process.argv.slice(2), engineRoot = DEFAULT_ENGINE_ROOT) {
   const [namespace = 'help', ...rest] = argv;
   if (namespace === 'help' || namespace === '--help' || namespace === '-h') {
@@ -137,7 +162,7 @@ export async function runCli(argv = process.argv.slice(2), engineRoot = DEFAULT_
       plain: flags.has('plain-prompt'),
       skipDoctor: flags.has('skip-doctor')
     });
-    process.stdout.write(formatJson(result));
+    writeInteractiveSetupOutput(result, flags);
     return result?.doctor?.status === 'FAIL' ? 1 : 0;
   }
 
@@ -150,7 +175,7 @@ export async function runCli(argv = process.argv.slice(2), engineRoot = DEFAULT_
         plain: flags.has('plain-prompt'),
         skipDoctor: flags.has('skip-doctor')
       });
-      process.stdout.write(formatJson(result));
+      writeInteractiveSetupOutput(result, flags);
       return result?.doctor?.status === 'FAIL' ? 1 : 0;
     }
     process.stdout.write(formatJson(initWorkspace(ctx, values, flags)));

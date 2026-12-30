@@ -67,13 +67,13 @@ export async function invokeCustomCli(
   }
 }
 
-export async function probeCustomCli({ executable, workspaceRoot, tempRoot, adapterOptions }, spawnProcess = spawn) {
+export async function probeCustomCli({ executable, workspaceRoot, tempRoot, adapterOptions, timeoutSeconds = 20 }, spawnProcess = spawn) {
   if (!executable) {
     return { ok: false, adapter: 'custom-cli', executable: '', detail: 'orchestrator.executable is empty' };
   }
   const probeArgs = sanitizeExtraArgs(adapterOptions?.probe_args);
   const args = probeArgs.length ? probeArgs : ['--version'];
-  const probe = await runProbe({ executable, args, cwd: workspaceRoot, tempRoot, label: 'custom-cli' }, spawnProcess);
+  const probe = await runProbe({ executable, args, cwd: workspaceRoot, tempRoot, timeoutSeconds, label: 'custom-cli' }, spawnProcess);
   return {
     ok: probe.ok,
     adapter: 'custom-cli',

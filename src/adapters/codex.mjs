@@ -109,10 +109,10 @@ export async function invokeCodex(
   }
 }
 
-export async function probeCodex({ executable = 'codex', workspaceRoot, tempRoot, adapterOptions }, spawnProcess = spawn) {
+export async function probeCodex({ executable = 'codex', workspaceRoot, tempRoot, adapterOptions, timeoutSeconds = 20 }, spawnProcess = spawn) {
   const probeArgs = sanitizeExtraArgs(adapterOptions?.probe_args);
   const args = probeArgs.length ? probeArgs : ['--version'];
-  const probe = await runProbe({ executable, args, cwd: workspaceRoot, tempRoot, label: 'codex' }, spawnProcess);
+  const probe = await runProbe({ executable, args, cwd: workspaceRoot, tempRoot, timeoutSeconds, label: 'codex' }, spawnProcess);
   return {
     ok: probe.ok,
     adapter: 'codex',

@@ -65,8 +65,8 @@ export function listAdapters() {
   return [...BUILTIN_ADAPTERS.keys()].sort();
 }
 
-export async function runProbe({ executable, args, cwd, tempRoot, label }, spawnProcess = spawn) {
-  return probeExecutable({ executable, args, cwd, tempRoot, label }, spawnProcess);
+export async function runProbe({ executable, args, cwd, tempRoot, timeoutSeconds = 20, label }, spawnProcess = spawn) {
+  return probeExecutable({ executable, args, cwd, tempRoot, timeoutSeconds, label }, spawnProcess);
 }
 
 export { runProcessWithFileStdio };

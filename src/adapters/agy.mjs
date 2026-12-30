@@ -83,10 +83,10 @@ export async function invokeAgy(
   }
 }
 
-export async function probeAgy({ executable = 'agy', model, workspaceRoot, tempRoot, adapterOptions }, spawnProcess = spawn) {
+export async function probeAgy({ executable = 'agy', model, workspaceRoot, tempRoot, adapterOptions, timeoutSeconds = 20 }, spawnProcess = spawn) {
   const probeArgs = sanitizeExtraArgs(adapterOptions?.probe_args);
   const args = probeArgs.length ? probeArgs : ['models'];
-  const probe = await runProbe({ executable, args, cwd: workspaceRoot, tempRoot, label: 'agy' }, spawnProcess);
+  const probe = await runProbe({ executable, args, cwd: workspaceRoot, tempRoot, timeoutSeconds, label: 'agy' }, spawnProcess);
   if (!probe.ok) {
     return { ok: false, adapter: 'agy', executable, detail: probe.error };
   }

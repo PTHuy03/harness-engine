@@ -1,9 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createPrompter } from '../core/prompter.mjs';
+import { createPrompter, runWithProgress } from '../core/prompter.mjs';
 import { validateProfileData } from '../core/config-loader.mjs';
 import { atomicWriteJson } from '../core/fs-safe.mjs';
-import { doctorWorkspace, initWorkspace, loadPresetData } from './configurator.mjs';
+import {
+  doctorWorkspace,
+  initWorkspace,
+  loadPresetData,
+  probeWorkspaceAdapter,
+  summarizeDoctorChecks
+} from './configurator.mjs';
 import { installMultipleHooks } from './hooks.mjs';
 
 const AGENT_CHOICES = [
@@ -38,6 +44,7 @@ export async function runInteractiveSetup(
   }
   const prompter = createPrompter({ input, output, plain });
   try {
+    output.write(`\nHarnessEngine Setup — ${ctx.workspaceRoot}\n\n`);
     const profilePath = path.join(ctx.harnessDir, 'config', 'profile.json');
     const v1Path = path.join(ctx.harnessDir, 'config', 'harness.json');
     const alreadyExists = fs.existsSync(profilePath) || fs.existsSync(v1Path);
@@ -85,7 +92,7 @@ export async function runInteractiveSetup(
       ? runnerCapable[0]
       : (runnerCapable.length > 1
           ? await prompter.selectOne(
-              'Step 4/6 — Multiple runnable orchestrator agents selected. Choose primary adapter for automated dispatch:',
+              'Step 4/6 — Choose primary orchestrator adapter:',
               runnerCapable.map(id => ({ value: id, label: id })),
               runnerCapable.includes('agy') ? 'agy' : runnerCapable[0]
             )
@@ -237,8 +244,12 @@ export async function runInteractiveSetup(
 
     const confirmed = await prompter.confirm('Apply this Harness configuration now?', true);
     if (!confirmed) {
+      output.write('Setup cancelled. No files were modified.\n');
       return { cancelled: true, reason: 'User cancelled at confirmation step' };
     }
+
+    output.write('\nApplying configuration...\n');
+    const isTty = prompter.isTty;
 
     const initFlags = new Set(flags);
     if (alreadyExists) initFlags.add('force');
@@ -251,16 +262,49 @@ export async function runInteractiveSetup(
       ['model', model],
       ['exclude', excludeMode]
     ]);
-    const initResult = initWorkspace(ctx, initOpts, initFlags);
-    atomicWriteJson(profilePath, finalProfile);
+
+    const initResult = await runWithProgress(
+      output,
+      '[1/4] Initializing .harness workspace & profile',
+      () => {
+        const res = initWorkspace(ctx, initOpts, initFlags);
+        atomicWriteJson(profilePath, finalProfile);
+        return res;
+      },
+      { isTty }
+    );
 
     const hookResult = selectedHooks.length
-      ? installMultipleHooks(ctx, { formats: selectedHooks, dryRun: false })
-      : null;
+      ? await runWithProgress(
+          output,
+          `[2/4] Installing governance hooks (${selectedHooks.join(', ')})`,
+          () => installMultipleHooks(ctx, { formats: selectedHooks, dryRun: false }),
+          { isTty }
+        )
+      : (output.write('[2/4] Skipping governance hooks (none selected)\n'), null);
 
-    const doctorReport = skipDoctor
-      ? null
-      : await doctorWorkspace(ctx, { skipAdapterProbe: flags.has('skip-adapter-probe') });
+    let doctorReport = null;
+    if (skipDoctor) {
+      output.write('[3/4] Skipping doctor checks (--skip-doctor)\n');
+    } else {
+      doctorReport = await runWithProgress(
+        output,
+        '[3/4] Checking Git, runtime state & memory evidence',
+        () => doctorWorkspace(ctx, { skipAdapterProbe: true }),
+        { isTty }
+      );
+      if (flags.has('skip-adapter-probe')) {
+        output.write('[4/4] Skipping adapter CLI probe (--skip-adapter-probe)\n');
+      } else {
+        const probeCheck = await runWithProgress(
+          output,
+          `[4/4] Probing ${finalProfile.orchestrator.adapter} CLI (${finalProfile.orchestrator.executable})`,
+          () => probeWorkspaceAdapter(ctx, finalProfile, { timeoutSeconds: 8 }),
+          { isTty }
+        );
+        doctorReport = summarizeDoctorChecks(ctx.workspaceRoot, [...doctorReport.checks, probeCheck]);
+      }
+    }
 
     return {
       initialized: true,
