@@ -1,0 +1,19 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "type":"object",
+  "required":["protocol_version","task_id","revision","spec_hash","spec","status","attempts","conversation_id","run_id","baseline"],
+  "properties":{
+    "protocol_version":{"const":"1.0"},
+    "task_id":{"type":"string","pattern":"^task-[a-f0-9-]+$"},
+    "session_id":{"type":["string","null"],"pattern":"^[a-zA-Z0-9_-]{8,128}$"},
+    "codex_thread_id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{8,128}$"},
+    "revision":{"type":"integer","minimum":1},
+    "spec_hash":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "spec":{"type":"object"},
+    "status":{"enum":["CREATED","IN_PROGRESS","READY_FOR_REVIEW","CHANGES_REQUIRED","APPROVED","BLOCKED","FAILED","CANCELLED"]},
+    "attempts":{"type":"array"},
+    "conversation_id":{"type":["string","null"]},
+    "run_id":{"type":["string","null"]},
+    "baseline":{"type":"object"}
+  }
+}

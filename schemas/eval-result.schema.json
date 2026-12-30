@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.harness.invalid/schemas/eval-result.schema.json",
+  "title": "Harness Evaluation Result",
+  "description": "Evidence-backed evaluation outcome. PASS requires passing assertions and evidence; no quality score is inferred.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "evaluation_id",
+    "dataset_id",
+    "started_at",
+    "finished_at",
+    "overall_status",
+    "case_results",
+    "summary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "evaluation_id": {
+      "type": "string",
+      "pattern": "^eval-[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+    },
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "overall_status": {
+      "enum": [
+        "PASS",
+        "FAIL",
+        "BLOCKED",
+        "PARTIAL",
+        "NOT_RUN"
+      ]
+    },
+    "case_results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/case_result"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "overall_status": {"const": "PASS"}
+        },
+        "required": ["overall_status"]
+      },
+      "then": {
+        "properties": {
+          "case_results": {
+            "minItems": 1,
+            "items": {
+              "properties": {
+                "status": {"const": "PASS"}
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "case_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "status",
+        "actual_outcome",
+        "assertion_results",
+        "evidence_references"
+      ],
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "BLOCKED",
+            "NOT_RUN"
+          ]
+        },
+        "actual_outcome": {},
+        "assertion_results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assertion_result"
+          }
+        },
+        "evidence_references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_reference"
+          }
+        },
+        "failure_details": {
+          "$ref": "#/$defs/failure_details"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {"status": {"const": "PASS"}},
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "assertion_results": {
+                "minItems": 1,
+                "items": {
+                  "properties": {
+                    "status": {"const": "PASS"},
+                    "evidence_references": {"minItems": 1}
+                  }
+                }
+              },
+              "evidence_references": {"minItems": 1}
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {"enum": ["FAIL", "BLOCKED"]}
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "required": ["failure_details"]
+          }
+        }
+      ]
+    },
+    "assertion_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assertion_id",
+        "status",
+        "expected",
+        "actual",
+        "evidence_references"
+      ],
+      "properties": {
+        "assertion_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "BLOCKED",
+            "NOT_RUN"
+          ]
+        },
+        "expected": {},
+        "actual": {},
+        "evidence_references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_reference"
+          }
+        }
+      }
+    },
+    "evidence_reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "ref",
+        "summary"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "output",
+            "test",
+            "source",
+            "run",
+            "review",
+            "dataset"
+          ]
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "failure_details": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_cases",
+        "passed_cases",
+        "failed_cases",
+        "blocked_cases",
+        "not_run_cases"
+      ],
+      "properties": {
+        "total_cases": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "passed_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocked_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_run_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

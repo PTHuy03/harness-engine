@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.0",
+  "project": {
+    "id": "node-service",
+    "name": "Node.js Service",
+    "stack": "node",
+    "modules": []
+  },
+  "governance": {
+    "rules_file": "AGENTS.md",
+    "protected_paths": [".git", ".harness", ".agents", ".codex", ".claude", ".github/", "agents.md", "claude.md"],
+    "git_exclude_mode": "info_exclude"
+  },
+  "orchestrator": {
+    "adapter": "agy",
+    "executable": "agy",
+    "model": "gemini-4-neon-high",
+    "timeout_seconds": 900,
+    "max_corrective_attempts": 2,
+    "session_binding": {
+      "mode": "env_optional",
+      "env_var": "CODEX_THREAD_ID"
+    },
+    "plan_policy": {
+      "scope_template": "specs/{{feature_id}}/",
+      "required_deliverables": ["spec.md"]
+    },
+    "prompt_vars": {
+      "plan_skill": "",
+      "implement_skill": "",
+      "reference_docs": ""
+    },
+    "adapter_options": {}
+  },
+  "memory": {
+    "integration_status": "skill_driven_cli_v1",
+    "storage_mode": "local_only",
+    "paths": {
+      "runs": ".harness/runs",
+      "checkpoints": ".harness/checkpoints",
+      "episodic_memory": ".harness/memory/episodic",
+      "semantic_memory": ".harness/memory/semantic",
+      "procedural_memory": ".harness/memory/procedural",
+      "lesson_candidates": ".harness/learning/candidates",
+      "lessons_approved": ".harness/learning/approved",
+      "eval_datasets": ".harness/evals/datasets",
+      "eval_results": ".harness/evals/results"
+    },
+    "execution_policy": {
+      "max_corrective_attempts_per_distinct_failure": 2,
+      "require_git_baseline_before_edits": true,
+      "protect_preexisting_changes": true,
+      "automatic_commit_push_merge_allowed": false,
+      "automatic_destructive_actions_allowed": false
+    },
+    "memory_policy": {
+      "max_retrieved_records_per_task": 5,
+      "reuse_requires_status": "approved",
+      "reuse_requires_verification": "verified",
+      "require_relevance_to_current_task": true,
+      "require_evidence_refs": true,
+      "auto_create_lesson_candidates": true,
+      "auto_approve_or_promote": false,
+      "auto_modify_agents_or_skills": false
+    },
+    "record_policy": {
+      "timestamps": "UTC_ISO_8601",
+      "run_files": "append_by_unique_id_no_overwrite_of_other_runs",
+      "checkpoint_files": "update_only_for_current_run_after_git_baseline_validation",
+      "review_prior_to_manual_lesson_promotion": true,
+      "no_automatic_deletion": true
+    }
+  },
+  "archive": {
+    "cleanup_targets": [],
+    "reference_scan_roots": [".harness", "specs"]
+  }
+}

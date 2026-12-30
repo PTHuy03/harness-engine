@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.harness.invalid/schemas/harness-knowledge.schema.json",
+  "title": "Harness Knowledge",
+  "description": "Versioned knowledge from proven observations; never supersedes current code, AGENTS.md or requirements.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "knowledge_id",
+    "kind",
+    "title",
+    "statement",
+    "scope",
+    "evidence",
+    "status",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "knowledge_id": {
+      "type": "string",
+      "pattern": "^knowledge-[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+    },
+    "kind": {
+      "enum": [
+        "semantic",
+        "procedural"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "statement": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "modules",
+        "related_paths"
+      ],
+      "properties": {
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "related_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "trigger_terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "ref",
+          "summary"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "run",
+              "test",
+              "source",
+              "diff",
+              "review",
+              "documentation"
+            ]
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verification_status": {
+            "enum": [
+              "verified",
+              "partial",
+              "unverified"
+            ]
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "status": {
+      "enum": [
+        "candidate",
+        "approved",
+        "stale",
+        "deprecated"
+      ]
+    },
+    "verification": {
+      "enum": [
+        "unverified",
+        "partial",
+        "verified"
+      ]
+    },
+    "derived_from_lesson_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "reviewed_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    }
+  }
+}

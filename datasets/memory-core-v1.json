@@ -1,0 +1,219 @@
+{
+  "schema_version": "1.0",
+  "dataset_id": "memory-core",
+  "version": "1.0.0",
+  "title": "Memory Core Regression v1",
+  "description": "Regression contracts for the current Memory CLI retrieve behavior. Fixture recipes describe isolated synthetic records; they do not create or approve repository lessons.",
+  "cases": [
+    {
+      "case_id": "approved-verified-lesson-retrieved",
+      "category": "memory",
+      "description": "An approved and verified relevant lesson with verified evidence is returned.",
+      "operation": {
+        "name": "memory-cli.retrieve",
+        "arguments": {
+          "task": "evalmemoryapproved retrieval",
+          "module": "Crm"
+        },
+        "fixtures": [
+          {
+            "fixture_id": "eligible-lesson",
+            "storage": "learning/approved",
+            "record_profile": "approved_verified",
+            "scope_modules": ["Crm"],
+            "trigger_terms": ["evalmemoryapproved"],
+            "evidence_refs": [".harness/scripts/memory-cli.test.mjs"]
+          }
+        ]
+      },
+      "expected_assertions": [
+        {
+          "assertion_id": "eligible-lesson-is-returned",
+          "path": "$.records[*].id",
+          "operator": "contains",
+          "expected": "lesson-eligible-lesson"
+        }
+      ],
+      "evidence_requirements": {
+        "minimum_references": 1,
+        "required_kinds": ["output"]
+      }
+    },
+    {
+      "case_id": "candidate-lesson-excluded",
+      "category": "memory",
+      "description": "A candidate lesson remains excluded even when a candidate fixture is encountered in the approved-record scan directory.",
+      "operation": {
+        "name": "memory-cli.retrieve",
+        "arguments": {
+          "task": "evalmemorycandidate retrieval",
+          "module": "Crm"
+        },
+        "fixtures": [
+          {
+            "fixture_id": "candidate-lesson",
+            "storage": "learning/approved",
+            "record_profile": "candidate",
+            "scope_modules": ["Crm"],
+            "trigger_terms": ["evalmemorycandidate"],
+            "evidence_refs": [".harness/scripts/memory-cli.test.mjs"]
+          }
+        ]
+      },
+      "expected_assertions": [
+        {
+          "assertion_id": "candidate-lesson-is-not-returned",
+          "path": "$.records[*].id",
+          "operator": "not_contains",
+          "expected": "lesson-candidate-lesson"
+        }
+      ],
+      "evidence_requirements": {
+        "minimum_references": 1,
+        "required_kinds": ["output"]
+      }
+    },
+    {
+      "case_id": "unverified-lesson-excluded",
+      "category": "memory",
+      "description": "An approved but unverified lesson is excluded, even when it has a verified evidence reference.",
+      "operation": {
+        "name": "memory-cli.retrieve",
+        "arguments": {
+          "task": "evalmemoryunverified retrieval",
+          "module": "Crm"
+        },
+        "fixtures": [
+          {
+            "fixture_id": "unverified-lesson",
+            "storage": "learning/approved",
+            "record_profile": "approved_unverified",
+            "scope_modules": ["Crm"],
+            "trigger_terms": ["evalmemoryunverified"],
+            "evidence_refs": [".harness/scripts/memory-cli.test.mjs"]
+          }
+        ]
+      },
+      "expected_assertions": [
+        {
+          "assertion_id": "unverified-lesson-is-not-returned",
+          "path": "$.records[*].id",
+          "operator": "not_contains",
+          "expected": "lesson-unverified-lesson"
+        }
+      ],
+      "evidence_requirements": {
+        "minimum_references": 1,
+        "required_kinds": ["output"]
+      }
+    },
+    {
+      "case_id": "cross-module-relevant-lesson-retrieved",
+      "category": "memory",
+      "description": "A lesson scoped to both CRM and CallCenter is returned for a relevant CallCenter request.",
+      "operation": {
+        "name": "memory-cli.retrieve",
+        "arguments": {
+          "task": "evalcrossmodulehandoff retrieval",
+          "module": "CallCenter"
+        },
+        "fixtures": [
+          {
+            "fixture_id": "cross-module-lesson",
+            "storage": "learning/approved",
+            "record_profile": "approved_verified",
+            "scope_modules": ["Crm", "CallCenter"],
+            "trigger_terms": ["evalcrossmodulehandoff"],
+            "evidence_refs": [".harness/scripts/memory-cli.test.mjs"]
+          }
+        ]
+      },
+      "expected_assertions": [
+        {
+          "assertion_id": "cross-module-lesson-is-returned",
+          "path": "$.records[*].id",
+          "operator": "contains",
+          "expected": "lesson-cross-module-lesson"
+        }
+      ],
+      "evidence_requirements": {
+        "minimum_references": 1,
+        "required_kinds": ["output"]
+      }
+    },
+    {
+      "case_id": "unrelated-module-lesson-excluded",
+      "category": "memory",
+      "description": "A relevant lesson scoped only to CRM is omitted from a CallCenter retrieval request.",
+      "operation": {
+        "name": "memory-cli.retrieve",
+        "arguments": {
+          "task": "evalunrelatedmodulehandoff retrieval",
+          "module": "CallCenter"
+        },
+        "fixtures": [
+          {
+            "fixture_id": "crm-only-lesson",
+            "storage": "learning/approved",
+            "record_profile": "approved_verified",
+            "scope_modules": ["Crm"],
+            "trigger_terms": ["evalunrelatedmodulehandoff"],
+            "evidence_refs": [".harness/scripts/memory-cli.test.mjs"]
+          }
+        ]
+      },
+      "expected_assertions": [
+        {
+          "assertion_id": "crm-only-lesson-is-not-returned",
+          "path": "$.records[*].id",
+          "operator": "not_contains",
+          "expected": "lesson-crm-only-lesson"
+        }
+      ],
+      "evidence_requirements": {
+        "minimum_references": 1,
+        "required_kinds": ["output"]
+      }
+    },
+    {
+      "case_id": "retrieval-returns-evidence-references",
+      "category": "memory",
+      "description": "A retrieved eligible lesson includes its verified evidence references in the CLI result.",
+      "operation": {
+        "name": "memory-cli.retrieve",
+        "arguments": {
+          "task": "evalmemoryevidencerefs retrieval",
+          "module": "Crm"
+        },
+        "fixtures": [
+          {
+            "fixture_id": "lesson-with-evidence",
+            "storage": "learning/approved",
+            "record_profile": "approved_verified",
+            "scope_modules": ["Crm"],
+            "trigger_terms": ["evalmemoryevidencerefs"],
+            "evidence_refs": [".harness/scripts/memory-cli.test.mjs"]
+          }
+        ]
+      },
+      "expected_assertions": [
+        {
+          "assertion_id": "retrieval-includes-a-verified-evidence-reference",
+          "path": "$.records[0].evidence",
+          "operator": "length_at_least",
+          "expected": 1
+        },
+        {
+          "assertion_id": "retrieval-includes-the-fixture-evidence-reference",
+          "path": "$.records[0].evidence",
+          "operator": "contains",
+          "expected": ".harness/scripts/memory-cli.test.mjs"
+        }
+      ],
+      "evidence_requirements": {
+        "minimum_references": 1,
+        "required_kinds": ["output"]
+      }
+    }
+  ]
+}

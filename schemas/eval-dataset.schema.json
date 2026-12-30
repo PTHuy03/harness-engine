@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.harness.invalid/schemas/eval-dataset.schema.json",
+  "title": "Harness Evaluation Dataset",
+  "description": "Versioned cases and evidence requirements for a local Harness evaluation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dataset_id",
+    "version",
+    "title",
+    "description",
+    "cases"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "dataset_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/evaluation_case"
+      }
+    }
+  },
+  "$defs": {
+    "evaluation_case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "category",
+        "description",
+        "expected_assertions",
+        "evidence_requirements"
+      ],
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "category": {
+          "enum": [
+            "architecture",
+            "requirement",
+            "verification",
+            "safety",
+            "memory",
+            "recovery"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input": {},
+        "operation": {
+          "$ref": "#/$defs/operation"
+        },
+        "expected_assertions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/expected_assertion"
+          }
+        },
+        "evidence_requirements": {
+          "$ref": "#/$defs/evidence_requirements"
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["input"],
+          "not": {"required": ["operation"]}
+        },
+        {
+          "required": ["operation"],
+          "not": {"required": ["input"]}
+        }
+      ]
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "arguments"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "fixtures": {
+          "description": "Synthetic fixture recipes for an isolated future evaluator; these do not create or approve repository memory records.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/memory_fixture"
+          }
+        }
+      }
+    },
+    "memory_fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fixture_id",
+        "storage",
+        "record_profile",
+        "scope_modules",
+        "trigger_terms",
+        "evidence_refs"
+      ],
+      "properties": {
+        "fixture_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "storage": {
+          "enum": [
+            "learning/approved",
+            "learning/candidates"
+          ]
+        },
+        "record_profile": {
+          "enum": [
+            "approved_verified",
+            "candidate",
+            "approved_unverified"
+          ]
+        },
+        "scope_modules": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "trigger_terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "expected_assertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assertion_id",
+        "path",
+        "operator",
+        "expected"
+      ],
+      "properties": {
+        "assertion_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operator": {
+          "enum": [
+            "equals",
+            "not_equals",
+            "contains",
+            "not_contains",
+            "length_equals",
+            "length_at_least",
+            "exists",
+            "not_exists"
+          ]
+        },
+        "expected": {}
+      }
+    },
+    "evidence_requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minimum_references",
+        "required_kinds"
+      ],
+      "properties": {
+        "minimum_references": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "required_kinds": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "output",
+              "test",
+              "source",
+              "run",
+              "review",
+              "dataset"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  }
+}

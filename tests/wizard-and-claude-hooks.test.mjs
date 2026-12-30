@@ -1,0 +1,214 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createPrompter } from '../src/core/prompter.mjs';
+import { createWorkspaceContext } from '../src/core/context.mjs';
+import { runInteractiveSetup } from '../src/modules/wizard.mjs';
+
+const CLI = path.resolve('bin', 'harness-engine.mjs');
+
+function makeGitRepo(t) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'he-wiz-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repo });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
+  fs.writeFileSync(path.join(repo, 'README.md'), '# Repo\n');
+  execFileSync('git', ['add', '.'], { cwd: repo });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repo });
+  return repo;
+}
+
+test('prompter supports multi-select comma lists, all/none, defaults, and validation retries', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let captured = '';
+  output.on('data', chunk => { captured += chunk.toString(); });
+
+  const prompter = createPrompter({ input, output, plain: true });
+  input.end([
+    '99',     // invalid selectOne -> retries
+    '2',      // valid selectOne -> b
+    'bad',    // invalid multiSelect -> retries
+    'none',   // below minSelected=1 -> retries
+    '1,3',    // valid multiSelect -> a,c
+    'all',    // multiSelect all
+    '',       // default text
+    'n'       // confirm false
+  ].join('\n') + '\n');
+
+  const single = await prompter.selectOne('Pick one', ['a', 'b'], 'a');
+  assert.equal(single, 'b');
+
+  const multi = await prompter.multiSelect('Pick many', ['a', 'b', 'c'], ['a'], { minSelected: 1 });
+  assert.deepEqual(multi, ['a', 'c']);
+
+  const allPicked = await prompter.multiSelect('Pick all', ['x', 'y'], []);
+  assert.deepEqual(allPicked, ['x', 'y']);
+
+  const txt = await prompter.textInput('Project', 'default-proj');
+  assert.equal(txt, 'default-proj');
+
+  const ok = await prompter.confirm('Continue?', true);
+  assert.equal(ok, false);
+
+  prompter.close();
+  assert.match(captured, /Invalid selection/);
+  assert.match(captured, /at least 1/);
+});
+
+test('hooks install merges .claude/settings.local.json safely and supports multi-format install', t => {
+  const repo = makeGitRepo(t);
+  assert.equal(spawnSync(process.execPath, [CLI, 'init', '--target', repo, '--preset', 'node-service']).status, 0);
+
+  // Pre-seed user settings to verify non-destructive merge
+  fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.claude', 'settings.local.json'), JSON.stringify({
+    customKey: 'keep-me',
+    permissions: {
+      allow: ['Bash(npm test)'],
+      deny: ['Read(.env)']
+    }
+  }, null, 2));
+
+  const res = spawnSync(
+    process.execPath,
+    [CLI, 'hooks', 'install', '--target', repo, '--format', 'agents,claude-combined,claude-settings,claude-commands,cursor'],
+    { encoding: 'utf8', windowsHide: true }
+  );
+  assert.equal(res.status, 0, res.stderr);
+  const json = JSON.parse(res.stdout);
+  assert.equal(json.installed, true);
+  assert.equal(json.results.length, 5);
+
+  const claudeMd = fs.readFileSync(path.join(repo, 'CLAUDE.md'), 'utf8');
+  assert.match(claudeMd, /@AGENTS\.md/);
+  assert.match(claudeMd, /HARNESS-ENGINE:START/);
+
+  const settings = JSON.parse(fs.readFileSync(path.join(repo, '.claude', 'settings.local.json'), 'utf8'));
+  assert.equal(settings.customKey, 'keep-me');
+  assert.ok(settings.permissions.allow.includes('Bash(npm test)'));
+  assert.ok(settings.permissions.allow.includes('Bash(harness-engine *)'));
+  assert.ok(settings.permissions.deny.includes('Read(.env)'));
+  assert.ok(settings.permissions.deny.includes('Edit(.harness/learning/approved/**)'));
+
+  assert.ok(fs.existsSync(path.join(repo, '.claude', 'commands', 'harness-plan.md')));
+  assert.ok(fs.existsSync(path.join(repo, '.claude', 'commands', 'harness-implement.md')));
+  assert.ok(fs.existsSync(path.join(repo, '.claude', 'commands', 'harness-verify.md')));
+  assert.ok(fs.existsSync(path.join(repo, '.cursor', 'rules', 'harness.mdc')));
+});
+
+test('interactive setup wizard configures Codex + Agy + Claude combined rules via multi-select', async t => {
+  const repo = makeGitRepo(t);
+  const ctx = createWorkspaceContext({ targetRoot: repo });
+  const input = new PassThrough();
+  const output = new PassThrough();
+
+  // Answers matching prompt order:
+  // 1) preset: 2 (node-service)
+  // 2) project id: billing-api
+  // 3) project name: Billing API
+  // 4) modules: Auth, Billing
+  // 5) agents multiSelect: 1,2,3 (codex, agy, claude)
+  // 6) primary adapter: 1 (codex) or 2 (agy) -> 2 (agy)
+  // 7) model: '' (default gemini-4-neon-high)
+  // 8) session binding: 1 (env_optional)
+  // 9) claude rule strategy: 1 (combined @AGENTS.md)
+  // 10) .claude/ artifacts multiSelect: '' (default claude-settings, claude-commands)
+  // 11) protected paths multiSelect: '' (defaults incl .claude, claude.md, .github/)
+  // 12) hooks multiSelect: '' (defaults: agents, claude-combined, claude-settings, claude-commands)
+  // 13) exclude mode: 1 (info_exclude)
+  // 14) confirm apply: y
+  input.end([
+    '2',
+    'billing-api',
+    'Billing API',
+    'Auth, Billing',
+    '1,2,3',
+    '2',
+    '',
+    '1',
+    '1',
+    '',
+    '',
+    '',
+    '1',
+    'y'
+  ].join('\n') + '\n');
+
+  const result = await runInteractiveSetup(ctx, {
+    flags: new Set(['skip-adapter-probe']),
+    input,
+    output,
+    plain: true
+  });
+
+  assert.equal(result.initialized, true);
+  assert.deepEqual(result.agents, ['codex', 'agy', 'claude']);
+  assert.equal(result.profile.project.id, 'billing-api');
+  assert.deepEqual(result.profile.project.modules, ['Auth', 'Billing']);
+  assert.equal(result.profile.orchestrator.adapter, 'agy');
+  assert.equal(result.profile.orchestrator.session_binding.mode, 'env_optional');
+  assert.equal(result.profile.governance.rules_file, 'AGENTS.md');
+  assert.ok(result.profile.governance.protected_paths.includes('.claude'));
+  assert.equal(result.doctor.status, 'PASS');
+
+  assert.ok(fs.existsSync(path.join(repo, 'AGENTS.md')));
+  assert.match(fs.readFileSync(path.join(repo, 'CLAUDE.md'), 'utf8'), /@AGENTS\.md/);
+  assert.ok(fs.existsSync(path.join(repo, '.claude', 'settings.local.json')));
+  assert.ok(fs.existsSync(path.join(repo, '.claude', 'commands', 'harness-implement.md')));
+});
+
+test('interactive CLI init --interactive supports Claude-only setup and clean cancel', t => {
+  // 1) Claude-only setup via CLI subprocess piped stdin
+  const repo = makeGitRepo(t);
+  const res = spawnSync(
+    process.execPath,
+    [CLI, 'init', '--interactive', '--plain-prompt', '--skip-doctor', '--target', repo],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      input: [
+        '3',        // generic
+        'claudex',  // id
+        'Claudex',  // name
+        '',         // modules unrestricted
+        '3',        // agents: 3 (claude only)
+        'sonnet',   // model
+        '1',        // session binding: env_optional
+        '1',        // claude rule strategy: standalone CLAUDE.md
+        '',         // .claude artifacts defaults
+        '',         // protected paths defaults
+        '',         // hooks defaults (claude, claude-settings, claude-commands)
+        '1',        // info_exclude
+        'y'         // apply
+      ].join('\n') + '\n'
+    }
+  );
+  assert.equal(res.status, 0, res.stderr);
+  const profile = JSON.parse(fs.readFileSync(path.join(repo, '.harness', 'config', 'profile.json'), 'utf8'));
+  assert.equal(profile.orchestrator.adapter, 'claude');
+  assert.equal(profile.orchestrator.executable, 'claude');
+  assert.equal(profile.orchestrator.model, 'sonnet');
+  assert.equal(profile.governance.rules_file, 'CLAUDE.md');
+  assert.ok(fs.existsSync(path.join(repo, 'CLAUDE.md')));
+  assert.equal(fs.existsSync(path.join(repo, 'AGENTS.md')), false);
+
+  // 2) Cancel at preview leaves repo completely untouched
+  const repoCancel = makeGitRepo(t);
+  const cancelled = spawnSync(
+    process.execPath,
+    [CLI, 'setup', '--plain-prompt', '--skip-doctor', '--target', repoCancel],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      input: ['1', '', '', '', '1', '', '1', '', '', '1', 'n'].join('\n') + '\n'
+    }
+  );
+  assert.equal(cancelled.status, 0, cancelled.stderr);
+  assert.equal(fs.existsSync(path.join(repoCancel, '.harness')), false);
+});

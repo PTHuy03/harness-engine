@@ -1,0 +1,16 @@
+{
+  "name": "harness-engine",
+  "version": "0.1.0",
+  "description": "Standalone local-first Harness Core Engine & Configurator CLI.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "harness-engine": "./bin/harness-engine.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

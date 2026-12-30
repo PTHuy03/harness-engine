@@ -1,0 +1,16 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "type":"object",
+  "additionalProperties":false,
+  "required":["task_id","revision","attempt_id","status","summary","changed_files","verification","remaining_risks"],
+  "properties":{
+    "task_id":{"type":"string"},
+    "revision":{"type":"integer","minimum":1},
+    "attempt_id":{"type":"string"},
+    "status":{"enum":["READY_FOR_REVIEW","BLOCKED","FAILED"]},
+    "summary":{"type":"string"},
+    "changed_files":{"type":"array","items":{"type":"string"}},
+    "verification":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","status","evidence"],"properties":{"name":{"type":"string"},"status":{"enum":["PASS","FAIL","NOT_RUN","BLOCKED"]},"evidence":{"type":"string"}}}},
+    "remaining_risks":{"type":"array","items":{"type":"string"}}
+  }
+}
