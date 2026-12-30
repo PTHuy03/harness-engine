@@ -103,6 +103,19 @@ test('hooks render and install update managed blocks idempotently without losing
   assert.equal(skillInstall.target_path, '.agents/skills/harness-workflow/SKILL.md');
   assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-workflow', 'SKILL.md')));
 
+  // codex-skills format installs all 3 specialized skills idempotently
+  const skillsInstall = JSON.parse(runCli(['hooks', 'install', '--target', repo, '--format', 'codex-skills']).stdout);
+  assert.equal(skillsInstall.installed, true);
+  assert.equal(skillsInstall.target_path, '.agents/skills/');
+  assert.equal(skillsInstall.files.length, 3);
+  assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-plan', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-implement', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-orchestrator', 'SKILL.md')));
+  assert.match(fs.readFileSync(path.join(repo, '.agents', 'skills', 'harness-orchestrator', 'SKILL.md'), 'utf8'), /orchestrator dispatch/);
+
+  const skillsAgain = JSON.parse(runCli(['hooks', 'install', '--target', repo, '--format', 'codex-skills']).stdout);
+  assert.equal(skillsAgain.action, 'unchanged');
+
   // Path traversal via --out fails closed
   const badOut = runCli(['hooks', 'install', '--target', repo, '--out', '../outside.md']);
   assert.equal(badOut.status, 1);

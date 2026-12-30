@@ -219,3 +219,68 @@ test('upgrade migrates v1 repo with backup while preserving runs and v1 compatib
   const afterConfigGet = JSON.parse(runCli(['config', 'get', '--target', repo, 'orchestrator.timeout_seconds']).stdout);
   assert.equal(afterConfigGet.value, 750);
 });
+
+test('uninstall dry-run previews safely, preserves user content, blocks on lock, and cleans excludes on --apply', t => {
+  const repo = makeEmptyGitRepo(t, true);
+  assert.equal(runCli(['init', '--target', repo, '--preset', 'node-service']).status, 0);
+
+  // Seed user rules & unrelated skill + Claude settings before installing managed artifacts
+  fs.writeFileSync(path.join(repo, 'AGENTS.md'), '# Team Rules\n\nKeep clean boundaries.\n');
+  fs.mkdirSync(path.join(repo, '.agents', 'skills', 'team-skill'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.agents', 'skills', 'team-skill', 'SKILL.md'), '# Team Skill\n');
+  fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.claude', 'settings.local.json'), JSON.stringify({
+    keepFlag: true,
+    permissions: { allow: ['Bash(npm test)'], deny: ['Read(.env)'] }
+  }, null, 2));
+
+  assert.equal(
+    runCli(['hooks', 'install', '--target', repo, '--format', 'agents,codex-skills,claude-combined,claude-settings,claude-commands']).status,
+    0
+  );
+
+  // Seed hook exclude entries alongside a user exclude entry
+  const excludePath = path.join(repo, '.git', 'info', 'exclude');
+  const existingExclude = fs.readFileSync(excludePath, 'utf8');
+  fs.writeFileSync(excludePath, `${existingExclude}/custom-local.log\n/AGENTS.md\n/.agents/skills/harness-plan/\n`);
+
+  // Dry-run does not modify anything
+  const dry = JSON.parse(runCli(['uninstall', '--target', repo]).stdout);
+  assert.equal(dry.mode, 'dry-run');
+  assert.equal(dry.harness_dir.action, 'would_delete');
+  assert.ok(fs.existsSync(path.join(repo, '.harness')));
+  assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-plan', 'SKILL.md')));
+
+  // Refuse deleting .harness while orchestrator lock exists
+  fs.mkdirSync(path.join(repo, '.harness', 'orchestrator', '.lock'), { recursive: true });
+  const blocked = runCli(['uninstall', '--target', repo, '--apply']);
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /orchestrator lock/);
+
+  // --keep-harness succeeds even with lock and strips managed blocks cleanly
+  const keepHarnessRes = JSON.parse(runCli(['uninstall', '--target', repo, '--apply', '--keep-harness', '--keep-exclude']).stdout);
+  assert.equal(keepHarnessRes.mode, 'apply');
+  assert.equal(keepHarnessRes.harness_dir.action, 'kept');
+  assert.ok(fs.existsSync(path.join(repo, '.harness')));
+  assert.equal(fs.readFileSync(path.join(repo, 'AGENTS.md'), 'utf8'), '# Team Rules\n\nKeep clean boundaries.\n');
+  assert.equal(fs.existsSync(path.join(repo, 'CLAUDE.md')), false);
+  assert.equal(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-plan')), false);
+  assert.equal(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-implement')), false);
+  assert.equal(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-orchestrator')), false);
+  assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'team-skill', 'SKILL.md')));
+  const settingsAfter = JSON.parse(fs.readFileSync(path.join(repo, '.claude', 'settings.local.json'), 'utf8'));
+  assert.equal(settingsAfter.keepFlag, true);
+  assert.deepEqual(settingsAfter.permissions.allow, ['Bash(npm test)']);
+  assert.deepEqual(settingsAfter.permissions.deny, ['Read(.env)']);
+
+  // Remove lock and run full uninstall -> removes .harness and Harness exclude lines while preserving /custom-local.log
+  fs.rmSync(path.join(repo, '.harness', 'orchestrator', '.lock'), { recursive: true, force: true });
+  const fullRes = JSON.parse(runCli(['uninstall', '--target', repo, '--apply']).stdout);
+  assert.equal(fullRes.harness_dir.removed, true);
+  assert.equal(fs.existsSync(path.join(repo, '.harness')), false);
+  const excludeAfter = fs.readFileSync(excludePath, 'utf8');
+  assert.match(excludeAfter, /\/custom-local\.log/);
+  assert.doesNotMatch(excludeAfter, /\/\.harness\//);
+  assert.doesNotMatch(excludeAfter, /\/AGENTS\.md/);
+  assert.doesNotMatch(excludeAfter, /\/\.agents\/skills\/harness-plan\//);
+});

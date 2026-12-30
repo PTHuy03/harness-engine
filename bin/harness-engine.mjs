@@ -12,6 +12,7 @@ import {
   doctorWorkspace,
   initWorkspace,
   presetCommand,
+  uninstallWorkspace,
   upgradeWorkspace
 } from '../src/modules/configurator.mjs';
 import { installHooks, renderHooks } from '../src/modules/hooks.mjs';
@@ -55,6 +56,11 @@ const UPGRADE_OPTIONS = {
 const HOOKS_OPTIONS = {
   render: { values: ['target', 'root', 'format', 'out'], flags: [] },
   install: { values: ['target', 'root', 'format', 'out'], flags: ['dry-run'] }
+};
+
+const UNINSTALL_OPTIONS = {
+  values: ['target', 'root'],
+  flags: ['apply', 'dry-run', 'keep-harness', 'keep-hooks', 'keep-exclude']
 };
 
 export function parseCliArguments(argv, definition) {
@@ -111,13 +117,14 @@ export function printHelp() {
     '  harness-engine init [--target <repo>] [--interactive] [--preset <id>] [--stack <dotnet|node|python|generic>] [--adapter <agy|claude|codex|custom-cli>] [--model <name>]\n' +
     '  harness-engine config <list|get|set|add|remove> [--target <repo>] [<path> <value>]\n' +
     '  harness-engine preset <list|show|export|apply> [--target <repo>] ...\n' +
-    '  harness-engine hooks <render|install> [--target <repo>] [--format agents|claude|claude-combined|claude-settings|claude-commands|codex-skill|cursor] [--out <path>] [--dry-run]\n' +
+    '  harness-engine hooks <render|install> [--target <repo>] [--format agents|claude|claude-combined|claude-settings|claude-commands|codex-skill|codex-skills|cursor] [--out <path>] [--dry-run]\n' +
     '  harness-engine doctor [--target <repo>] [--strict]\n' +
     '  harness-engine upgrade [--target <repo>] [--to-v2] [--dry-run]\n' +
     '  harness-engine memory <status|retrieve|run-start|run-checkpoint|run-failure|run-check|run-review|run-finish|run-reconcile|lesson-propose> [--target <repo>] ...\n' +
     '  harness-engine orchestrator <create|revise|dispatch|status|review|recover|finish-run|cancel|adopt|recover-lock> [--target <repo>] ...\n' +
     '  harness-engine eval <list|run|status> [--target <repo>] ...\n' +
     '  harness-engine archive [run] [--apply] [--target <repo>]\n' +
+    '  harness-engine uninstall [--target <repo>] [--apply] [--keep-harness] [--keep-hooks] [--keep-exclude]\n' +
     '  harness-engine help\n'
   );
 }
@@ -288,6 +295,22 @@ export async function runCli(argv = process.argv.slice(2), engineRoot = DEFAULT_
     const { values, flags } = parseCliArguments(items, ARCHIVE_OPTIONS.run);
     const ctx = createWorkspaceContext({ targetRoot: resolveTarget(values), engineRoot });
     process.stdout.write(formatJson(archiveRuntimeArtifacts(ctx, { apply: flags.has('apply') })));
+    return 0;
+  }
+
+  if (namespace === 'uninstall') {
+    const { values, flags } = parseCliArguments(rest, UNINSTALL_OPTIONS);
+    if (flags.has('apply') && flags.has('dry-run')) {
+      throw new Error('Specify either --apply or --dry-run, not both');
+    }
+    const ctx = createWorkspaceContext({ targetRoot: resolveTarget(values), engineRoot });
+    const result = uninstallWorkspace(ctx, {
+      apply: flags.has('apply'),
+      keepHarness: flags.has('keep-harness'),
+      keepHooks: flags.has('keep-hooks'),
+      keepExclude: flags.has('keep-exclude')
+    });
+    process.stdout.write(formatJson(result));
     return 0;
   }
 

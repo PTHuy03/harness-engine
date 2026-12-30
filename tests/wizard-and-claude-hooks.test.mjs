@@ -122,7 +122,8 @@ test('interactive setup wizard configures Codex + Agy + Claude combined rules vi
   // 11) protected paths multiSelect: '' (defaults incl .claude, claude.md, .github/)
   // 12) hooks multiSelect: '' (defaults: agents, claude-combined, claude-settings, claude-commands)
   // 13) exclude mode: 1 (info_exclude)
-  // 14) confirm apply: y
+  // 14) exclude hooks: n (default)
+  // 15) confirm apply: y
   input.end([
     '2',
     'billing-api',
@@ -137,6 +138,7 @@ test('interactive setup wizard configures Codex + Agy + Claude combined rules vi
     '',
     '',
     '1',
+    'n',
     'y'
   ].join('\n') + '\n');
 
@@ -186,6 +188,7 @@ test('interactive CLI init --interactive supports Claude-only setup and clean ca
         '',         // protected paths defaults
         '',         // hooks defaults (claude, claude-settings, claude-commands)
         '1',        // info_exclude
+        'n',        // exclude hooks
         'y'         // apply
       ].join('\n') + '\n'
     }
@@ -207,7 +210,7 @@ test('interactive CLI init --interactive supports Claude-only setup and clean ca
     {
       encoding: 'utf8',
       windowsHide: true,
-      input: ['1', '', '', '', '1', '', '1', '', '', '1', 'n'].join('\n') + '\n'
+      input: ['1', '', '', '', '1', '', '1', '', '', '1', 'n', 'n'].join('\n') + '\n'
     }
   );
   assert.equal(cancelled.status, 0, cancelled.stderr);
@@ -289,7 +292,7 @@ test('tty prompter tracks wrapped physical rows, respects default cursor, reject
   const ttyPrompter = createPrompter({ input: ttyInput, output: ttyOutput });
   const textPromise = ttyPrompter.textInput('  Project ID (slug: a-z, 0-9, -)', 'blog');
   await new Promise(r => setImmediate(r));
-  assert.match(ttyLineBuffer, /Project ID \(slug: a-z, 0-9, -\) \[blog\] \(Enter = keep\): $/);
+  assert.match(ttyLineBuffer, /Project ID \(slug: a-z, 0-9, -\) \[blog\]: $/);
   ttyInput.write('my-blog\n');
   assert.equal(await textPromise, 'my-blog');
   ttyPrompter.close();
@@ -306,7 +309,7 @@ test('interactive wizard outputs step-by-step progress markers during apply', as
   output.on('data', chunk => { captured += chunk.toString(); });
 
   input.end([
-    '1', '', '', '', '1', '', '1', '', '', '1', 'y'
+    '1', '', '', '', '1', '', '1', '', '', '1', 'n', 'y'
   ].join('\n') + '\n');
 
   const result = await runInteractiveSetup(ctx, {
@@ -318,11 +321,47 @@ test('interactive wizard outputs step-by-step progress markers during apply', as
 
   assert.equal(result.initialized, true);
   assert.match(captured, /Step 2\/6 — Project Settings \(press Enter to keep \[default\]\):/);
-  assert.match(captured, /\(Enter = keep\)/);
+  assert.doesNotMatch(captured, /\(Enter = keep\)/);
   assert.match(captured, /\(Enter = unrestricted\)/);
   assert.match(captured, /\[1\/4\] Initializing \.harness workspace & profile/);
   assert.match(captured, /\[ok\] \[1\/4\]/);
   assert.match(captured, /\[2\/4\] Installing governance hooks/);
   assert.match(captured, /\[3\/4\] Checking Git, runtime state & memory evidence/);
   assert.match(captured, /\[4\/4\] Skipping adapter CLI probe/);
+});
+
+test('wizard excludes generated hook files from Git when local-only option is confirmed', async t => {
+  const repo = makeGitRepo(t);
+  const ctx = createWorkspaceContext({ targetRoot: repo });
+  const input = new PassThrough();
+  const output = new PassThrough();
+
+  // dotnet-clean, defaults, codex+agy, codex, active model, none session, protected defaults,
+  // hooks (1,2 = agents + codex-skills), info_exclude, exclude hooks = y, apply = y
+  input.end([
+    '1', '', '', '', '', '1', '', '3', '', '1,2', '1', 'y', 'y'
+  ].join('\n') + '\n');
+
+  const result = await runInteractiveSetup(ctx, {
+    flags: new Set(['skip-adapter-probe']),
+    input,
+    output,
+    plain: true
+  });
+
+  assert.equal(result.initialized, true);
+  assert.ok(fs.existsSync(path.join(repo, 'AGENTS.md')));
+  assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-plan', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-implement', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(repo, '.agents', 'skills', 'harness-orchestrator', 'SKILL.md')));
+
+  const excludeText = fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8');
+  assert.match(excludeText, /\/\.harness\//);
+  assert.match(excludeText, /\/AGENTS\.md/);
+  assert.match(excludeText, /\/\.agents\/skills\/harness-plan\//);
+  assert.match(excludeText, /\/\.agents\/skills\/harness-implement\//);
+  assert.match(excludeText, /\/\.agents\/skills\/harness-orchestrator\//);
+
+  const porcelain = execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }).trim();
+  assert.equal(porcelain, '');
 });

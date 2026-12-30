@@ -4,13 +4,14 @@ import { createPrompter, runWithProgress } from '../core/prompter.mjs';
 import { validateProfileData } from '../core/config-loader.mjs';
 import { atomicWriteJson } from '../core/fs-safe.mjs';
 import {
+  applyGitExclude,
   doctorWorkspace,
   initWorkspace,
   loadPresetData,
   probeWorkspaceAdapter,
   summarizeDoctorChecks
 } from './configurator.mjs';
-import { installMultipleHooks } from './hooks.mjs';
+import { collectHookGitExcludePatterns, installMultipleHooks } from './hooks.mjs';
 
 const AGENT_CHOICES = [
   { value: 'codex', label: 'Codex CLI', description: 'OpenAI Codex CLI & AGENTS.md / .agents/skills' },
@@ -98,9 +99,9 @@ export async function runInteractiveSetup(
       ? await prompter.textInput('Custom CLI executable command/path', '')
       : primaryAdapter;
     const modelRaw = await prompter.textInput(
-      `Model override for ${primaryAdapter} (leave blank for active model)`,
+      `Model override for ${primaryAdapter}`,
       '',
-      { emptyHint: `${primaryAdapter} default` }
+      { emptyHint: `${primaryAdapter} active model` }
     );
     const model = modelRaw.trim() && modelRaw.trim() !== 'null' ? modelRaw.trim() : null;
 
@@ -181,8 +182,18 @@ export async function runInteractiveSetup(
       hookChoices.push({ value: 'agents', label: 'AGENTS.md', description: 'Primary Harness workflow instructions' });
       defaultHooks.push('agents');
     }
-    if (usesCodex) {
-      hookChoices.push({ value: 'codex-skill', label: '.agents/skills/harness-workflow/SKILL.md', description: 'Codex local skill wrapper' });
+    if (usesCodex || selectedAgents.includes('agy')) {
+      hookChoices.push({
+        value: 'codex-skills',
+        label: '.agents/skills/ (harness-plan, harness-implement, harness-orchestrator)',
+        description: 'Recommended 3-skill suite for Codex & Antigravity'
+      });
+      defaultHooks.push('codex-skills');
+      hookChoices.push({
+        value: 'codex-skill',
+        label: '.agents/skills/harness-workflow/SKILL.md',
+        description: 'Single workflow wrapper skill'
+      });
     }
     if (usesClaude) {
       if (claudeRuleStrategy === 'combined') {
@@ -218,6 +229,13 @@ export async function runInteractiveSetup(
       'info_exclude'
     );
 
+    const excludeHooks = excludeMode !== 'none' && selectedHooks.length > 0
+      ? await prompter.confirm(
+          `Also exclude generated hook files (${selectedHooks.join(', ')}) from Git via ${excludeMode}?`,
+          false
+        )
+      : false;
+
     const finalProfile = structuredClone(baseProfile);
     finalProfile.project = { ...finalProfile.project, id: projectId, name: projectName, modules };
     finalProfile.governance = { rules_file: rulesFile, protected_paths: protectedPaths, git_exclude_mode: excludeMode };
@@ -230,6 +248,10 @@ export async function runInteractiveSetup(
     };
     validateProfileData(ctx, finalProfile);
 
+    const hookExcludePatterns = excludeHooks
+      ? collectHookGitExcludePatterns(finalProfile, selectedHooks)
+      : [];
+
     output.write(
       `\nStep 6/6 — Setup Preview:\n` +
       `  Target:          ${ctx.workspaceRoot}\n` +
@@ -237,7 +259,8 @@ export async function runInteractiveSetup(
       `  Agents selected: ${selectedAgents.join(', ')}\n` +
       `  Orchestrator:    adapter=${finalProfile.orchestrator.adapter}, model=${finalProfile.orchestrator.model || 'agent-default'}, session=${sessionMode}\n` +
       `  Rules file:      ${rulesFile}${claudeRuleStrategy === 'combined' ? ' + CLAUDE.md (@AGENTS.md)' : ''}\n` +
-      `  Hooks to write:  ${selectedHooks.length ? selectedHooks.join(', ') : '(none)'}\n\n`
+      `  Hooks to write:  ${selectedHooks.length ? selectedHooks.join(', ') : '(none)'}\n` +
+      `  Git exclude:     ${excludeMode}${hookExcludePatterns.length ? ` (.harness/ + ${hookExcludePatterns.join(', ')})` : ''}\n\n`
     );
 
     const confirmed = await prompter.confirm('Apply this Harness configuration now?', true);
@@ -281,6 +304,16 @@ export async function runInteractiveSetup(
         )
       : (output.write('[2/4] Skipping governance hooks (none selected)\n'), null);
 
+    let gitExcludeResult = initResult.git_exclude;
+    if (hookExcludePatterns.length) {
+      const hookExRes = applyGitExclude(ctx.workspaceRoot, excludeMode, hookExcludePatterns);
+      gitExcludeResult = {
+        ...initResult.git_exclude,
+        updated: initResult.git_exclude.updated || hookExRes.updated,
+        added_entries: [...(initResult.git_exclude.added_entries || []), ...(hookExRes.added_entries || [])]
+      };
+    }
+
     let doctorReport = null;
     if (skipDoctor) {
       output.write('[3/4] Skipping doctor checks (--skip-doctor)\n');
@@ -309,7 +342,7 @@ export async function runInteractiveSetup(
       target: ctx.workspaceRoot,
       agents: selectedAgents,
       profile_path: initResult.profile_path,
-      git_exclude: initResult.git_exclude,
+      git_exclude: gitExcludeResult,
       hooks: hookResult,
       doctor: doctorReport,
       profile: finalProfile

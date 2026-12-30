@@ -7,11 +7,16 @@ import {
   stripProfileMetadata,
   validateProfileData
 } from '../core/config-loader.mjs';
-import { atomicWriteJson, createJsonExclusive, readJson } from '../core/fs-safe.mjs';
+import { atomicWriteJson, createJsonExclusive, readJson, safeRemoveDir } from '../core/fs-safe.mjs';
 import { runGit, runGitAsync } from '../core/git-baseline.mjs';
 import { resolveEvidenceFile } from '../core/secret-guard.mjs';
 import { getAdapter } from '../adapters/index.mjs';
-import { installHooks, resolveHookFormat } from './hooks.mjs';
+import {
+  KNOWN_HOOK_EXCLUDE_PATTERNS,
+  installHooks,
+  removeManagedHooks,
+  resolveHookFormat
+} from './hooks.mjs';
 
 const STANDARD_RUNTIME_DIRS = [
   '.harness/config',
@@ -67,8 +72,14 @@ function ensureRepoDirs(ctx, extraPaths = {}) {
   return created;
 }
 
-function applyGitExclude(workspaceRoot, mode) {
-  if (mode === 'none') return { updated: false, path: null };
+function normalizeExcludePattern(entry) {
+  const trimmed = String(entry || '').trim().replaceAll('\\', '/');
+  if (!trimmed) return '';
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+export function applyGitExclude(workspaceRoot, mode, extraEntries = []) {
+  if (mode === 'none') return { updated: false, path: null, added_entries: [] };
   let excludePath;
   if (mode === 'info_exclude') {
     const gitDir = path.join(workspaceRoot, '.git');
@@ -83,13 +94,25 @@ function applyGitExclude(workspaceRoot, mode) {
   }
   fs.mkdirSync(path.dirname(excludePath), { recursive: true });
   const existing = fs.existsSync(excludePath) ? fs.readFileSync(excludePath, 'utf8') : '';
-  const lines = existing.split(/\r?\n/).map(line => line.trim());
-  if (lines.includes('/.harness/') || lines.includes('.harness/') || lines.includes('.harness')) {
-    return { updated: false, path: path.relative(workspaceRoot, excludePath).replaceAll('\\', '/') };
+  const lines = new Set(existing.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
+  const candidates = ['/.harness/', ...extraEntries.map(normalizeExcludePattern).filter(Boolean)];
+  const toAdd = [];
+  for (const pattern of candidates) {
+    const bare = pattern.slice(1);
+    const bareNoSlash = bare.endsWith('/') ? bare.slice(0, -1) : bare;
+    if (lines.has(pattern) || lines.has(bare) || lines.has(bareNoSlash) || lines.has(`/${bareNoSlash}`)) {
+      continue;
+    }
+    lines.add(pattern);
+    toAdd.push(pattern);
+  }
+  const relPath = path.relative(workspaceRoot, excludePath).replaceAll('\\', '/');
+  if (!toAdd.length) {
+    return { updated: false, path: relPath, added_entries: [] };
   }
   const prefix = existing && !existing.endsWith('\n') ? '\n' : '';
-  fs.writeFileSync(excludePath, `${existing}${prefix}/.harness/\n`, 'utf8');
-  return { updated: true, path: path.relative(workspaceRoot, excludePath).replaceAll('\\', '/') };
+  fs.writeFileSync(excludePath, `${existing}${prefix}${toAdd.join('\n')}\n`, 'utf8');
+  return { updated: true, path: relPath, added_entries: toAdd };
 }
 
 function checkGitWorkspace(ctx) {
@@ -662,5 +685,101 @@ export function upgradeWorkspace(ctx, flags) {
     backup_directory: backupDir ? path.relative(ctx.workspaceRoot, backupDir).replaceAll('\\', '/') : null,
     created_dirs: createdDirs,
     eval_dataset_seeded: datasetSeeded
+  };
+}
+
+function removeGitExcludePatterns(workspaceRoot, patterns, dryRun) {
+  const targets = [
+    path.join(workspaceRoot, '.git', 'info', 'exclude'),
+    path.join(workspaceRoot, '.gitignore')
+  ];
+  const patternSet = new Set(patterns.map(normalizeExcludePattern).filter(Boolean));
+  const cleaned = [];
+  for (const filePath of targets) {
+    if (!fs.existsSync(filePath)) continue;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+    const lines = raw.split(/\r?\n/);
+    const removed = [];
+    const kept = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      const normalized = trimmed ? normalizeExcludePattern(trimmed) : '';
+      if (trimmed && patternSet.has(normalized)) {
+        removed.push(trimmed);
+      } else {
+        kept.push(line);
+      }
+    }
+    if (!removed.length) continue;
+    if (!dryRun) {
+      const hasTrailingNewline = raw.endsWith('\n');
+      const next = kept.join(eol);
+      fs.writeFileSync(filePath, hasTrailingNewline && !next.endsWith(eol) ? `${next}${eol}` : next, 'utf8');
+    }
+    cleaned.push({
+      path: path.relative(workspaceRoot, filePath).replaceAll('\\', '/'),
+      removed_entries: removed
+    });
+  }
+  return cleaned;
+}
+
+/**
+ * Removes HarnessEngine workspace artifacts safely (dry-run by default; requires apply=true to mutate).
+ */
+export function uninstallWorkspace(
+  ctx,
+  { apply = false, keepHarness = false, keepHooks = false, keepExclude = false } = {}
+) {
+  if (!fs.existsSync(ctx.workspaceRoot) || !fs.statSync(ctx.workspaceRoot).isDirectory()) {
+    throw new Error(`Target repository does not exist: ${ctx.workspaceRoot}`);
+  }
+  const dryRun = !apply;
+  const harnessExists = fs.existsSync(ctx.harnessDir);
+  const lockDir = path.join(ctx.orchestratorDir, '.lock');
+  if (!keepHarness && harnessExists && fs.existsSync(lockDir)) {
+    throw new Error('Refusing to remove .harness while orchestrator lock exists; inspect/recover lock first');
+  }
+
+  let rulesFile = null;
+  if (harnessExists) {
+    try {
+      rulesFile = loadProfile(ctx).governance?.rules_file || null;
+    } catch {}
+  }
+
+  const hookActions = keepHooks
+    ? []
+    : removeManagedHooks(ctx, { dryRun, extraRulesFile: rulesFile });
+
+  const excludePatterns = [];
+  if (!keepExclude) {
+    if (!keepHarness) excludePatterns.push('/.harness/');
+    if (!keepHooks) {
+      excludePatterns.push(...KNOWN_HOOK_EXCLUDE_PATTERNS);
+      if (rulesFile) excludePatterns.push(`/${String(rulesFile).replaceAll('\\', '/')}`);
+    }
+  }
+  const excludeActions = excludePatterns.length
+    ? removeGitExcludePatterns(ctx.workspaceRoot, excludePatterns, dryRun)
+    : [];
+
+  let harnessRemoved = false;
+  if (!keepHarness && harnessExists) {
+    if (!dryRun) {
+      safeRemoveDir(ctx.harnessDir);
+    }
+    harnessRemoved = true;
+  }
+
+  return {
+    mode: dryRun ? 'dry-run' : 'apply',
+    target: ctx.workspaceRoot,
+    harness_dir: !keepHarness && harnessExists
+      ? { target_path: '.harness/', action: dryRun ? 'would_delete' : 'delete', removed: harnessRemoved }
+      : { target_path: '.harness/', action: keepHarness ? 'kept' : 'absent', removed: false },
+    hooks: hookActions,
+    git_exclude: excludeActions
   };
 }

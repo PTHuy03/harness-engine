@@ -238,7 +238,7 @@ export function createPrompter({ input = process.stdin, output = process.stdout,
     isTty: useTty,
     async textInput(question, defaultValue = '', { emptyHint = '' } = {}) {
       let suffix = '';
-      if (defaultValue) suffix = ` [${defaultValue}] (Enter = keep)`;
+      if (defaultValue) suffix = ` [${defaultValue}]`;
       else if (emptyHint) suffix = ` (Enter = ${emptyHint})`;
       const answer = await askRaw(`${question}${suffix}: `);
       return answer === '' ? defaultValue : answer;
